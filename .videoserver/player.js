@@ -33,7 +33,8 @@
   const st = {
     act: 0,                              // 表示中の video の番号
     loop: !!store.get(KEY_LOOP, false),  // 1動画ループ
-    a: null, b: null,                    // A-B点（秒）。どちらかが設定されていれば A-B ループ
+    a: null, b: null,                    // A-B点（秒）。片方だけなら A〜末尾 / 先頭〜B
+    abOn: false,                         // A-Bループ ON/OFF（動画ごとに保存。1動画ループとは排他）
     vol: +store.get(KEY_VOL, 1), muted: !!store.get(KEY_MUTED, false),
     ready: false, prepToken: 0, preparedAt: 0,  // standby の準備状態
     switching: false, swToken: 0,               // 入れ替え中フラグ
@@ -44,15 +45,16 @@
   };
   window.__vs = { st, vids };
   const savedAB = store.get(KEY_AB, null);
-  if (savedAB) { st.a = savedAB.a ?? null; st.b = savedAB.b ?? null; }
+  if (savedAB) { st.a = savedAB.a ?? null; st.b = savedAB.b ?? null; st.abOn = savedAB.on ?? true; }
+  if (st.abOn) st.loop = false;  // 排他
 
   const cur = () => vids[st.act];
   const sby = () => vids[1 - st.act];
   const dur = () => { const d = cur().duration; return isFinite(d) ? d : 0; };
   const hasAB = () => st.a != null || st.b != null;
-  const loopOn = () => st.loop || hasAB();
-  const rStart = () => st.a ?? 0;
-  const rEnd = () => { const d = dur(); return st.b != null ? (d ? Math.min(st.b, d) : st.b) : d; };
+  const loopOn = () => st.loop || st.abOn;
+  const rStart = () => (st.abOn ? st.a ?? 0 : 0);
+  const rEnd = () => { const d = dur(); return st.abOn && st.b != null ? (d ? Math.min(st.b, d) : st.b) : d; };
 
   // ===== 表示ユーティリティ =====
   function fmt(t, precise) {
@@ -227,41 +229,82 @@
   }
 
   // ===== ループ / A-B =====
-  function saveAB() { store.set(KEY_AB, hasAB() ? { a: st.a, b: st.b } : null); }
+  // 1動画ループ と A-Bループ は別フラグ（排他: 片方を ON にするともう片方は OFF）
+  function saveAB() { store.set(KEY_AB, hasAB() ? { a: st.a, b: st.b, on: st.abOn } : null); }
+  // ループ設定/A-B点を変えた後の共通処理（startChanged: ループ開始点が変わったか）
+  function abChanged(startChanged) {
+    saveAB();
+    store.set(KEY_LOOP, st.loop);
+    if (!loopOn()) { cancelSwitch(); st.prepToken++; st.ready = false; return; }
+    if (startChanged) { cancelSwitch(); prepareStandby(); }
+    else if (!st.ready && !st.switching) prepareStandby();
+  }
   function toggleLoop() {
     st.loop = !st.loop;
-    store.set(KEY_LOOP, st.loop);
-    if (hasAB()) toast(`1動画ループ: ${st.loop ? 'ON' : 'OFF'}（現在は A-B ループ中。✕ で解除）`);
-    else toast(`1動画ループ: ${st.loop ? 'ON' : 'OFF'}`);
-    if (!loopOn()) { cancelSwitch(); st.prepToken++; st.ready = false; }
-    else if (!st.ready) prepareStandby();
+    const offAB = st.loop && st.abOn;
+    if (st.loop) st.abOn = false;
+    toast(`1動画ループ: ${st.loop ? 'ON' : 'OFF'}${offAB ? '（A-Bループは OFF）' : ''}`);
+    abChanged(true);
   }
-  function setA() {
-    const t = cur().currentTime;
-    st.a = t;
-    if (st.b != null && st.b - t < MIN_AB) { st.b = null; toast(`A点: ${fmt(t, 1)}（B点は解除）`); }
-    else toast(`A点: ${fmt(t, 1)}`);
-    saveAB();
-    cancelSwitch();
-    prepareStandby();
+  function toggleAB() {
+    st.abOn = !st.abOn;
+    const offLoop = st.abOn && st.loop;
+    if (st.abOn) st.loop = false;
+    let msg = `A-Bループ: ${st.abOn ? 'ON' : 'OFF'}`;
+    if (st.abOn && !hasAB()) msg += '（A/B点が未設定のため動画全体をループ）';
+    else if (offLoop) msg += '（1動画ループは OFF）';
+    toast(msg);
+    abChanged(true);
   }
-  function setB() {
-    const t = cur().currentTime;
-    if (st.a != null && t - st.a < MIN_AB) { toast('B点は A点より後ろにしてください'); return; }
-    if (t < MIN_AB) { toast('B点が先頭すぎます'); return; }
-    const wasAB = hasAB();
-    st.b = t;
-    saveAB();
-    toast(`B点: ${fmt(t, 1)} → A-Bループ`);
-    if (!wasAB || !st.ready) prepareStandby();
+  // A/B点を設定したら A-Bループを自動で ON にする
+  function enableAB() {
+    const was = st.abOn;
+    st.abOn = true;
+    st.loop = false;
+    return !was;
+  }
+  // A/B点を設定。fromNow=true は「現在位置で上書き」（A を B 以降に置いたら B を外して新しい区間の開始とみなす）
+  // 戻り値: 設定できたか
+  function setPoint(p, t, fromNow) {
+    const d = dur();
+    t = Math.max(0, d ? Math.min(t, d) : t);
+    if (p === 'a') {
+      if (st.b != null && st.b - t < MIN_AB) {
+        if (!fromNow) { toast('A点は B点より前にしてください'); return false; }
+        st.b = null;
+        st.a = t;
+        toast(`A点: ${fmt(t, 1)}（B点は解除）`);
+      } else {
+        st.a = t;
+        toast(`A点: ${fmt(t, 1)}`);
+      }
+      enableAB();
+      abChanged(true);
+    } else {
+      if (st.a != null && t - st.a < MIN_AB) { toast('B点は A点より後ろにしてください'); return false; }
+      if (t < MIN_AB) { toast('B点が先頭すぎます'); return false; }
+      st.b = t;
+      toast(`B点: ${fmt(t, 1)}`);
+      abChanged(enableAB());  // OFF→ON になった場合は開始点が変わる
+    }
+    return true;
+  }
+  const setA = () => setPoint('a', cur().currentTime, true);
+  const setB = () => setPoint('b', cur().currentTime, true);
+  function clearPoint(p) {
+    if (st[p] == null) return;
+    st[p] = null;
+    const wasOn = st.abOn;
+    if (!hasAB()) st.abOn = false;  // 両方なくなったら A-Bループも OFF
+    toast(`${p.toUpperCase()}点を解除${wasOn && !st.abOn ? '（A-Bループ OFF）' : ''}`);
+    abChanged(p === 'a' || wasOn !== st.abOn);
   }
   function clearAB() {
     if (!hasAB()) return;
     st.a = st.b = null;
-    saveAB();
-    toast(st.loop ? 'A-B 解除（1動画ループ継続）' : 'A-B 解除');
-    cancelSwitch();
-    if (loopOn()) prepareStandby(); else { st.prepToken++; st.ready = false; }
+    st.abOn = false;
+    toast('A-B点を全解除（A-Bループ OFF）');
+    abChanged(true);
   }
 
   // ===== 全画面 =====
@@ -284,14 +327,14 @@
   function showCtrl() {
     wrap.classList.remove('idle');
     clearTimeout(idleTimer);
-    if (isFs() && !cur().paused && !st.dragging)
+    if (isFs() && !cur().paused && !st.dragging && $('abPanel').hidden)  // A-B編集中は隠さない
       idleTimer = setTimeout(() => wrap.classList.add('idle'), 2500);
   }
 
   // ===== 描画 =====
   const el = {
-    play: $('btnPlay'), time: $('time'), mute: $('btnMute'), loop: $('btnLoop'),
-    a: $('btnA'), b: $('btnB'), clr: $('btnClr'),
+    play: $('btnPlay'), time: $('time'), mute: $('btnMute'), loop: $('btnLoop'), abOn: $('btnABLoop'),
+    a: $('btnA'), b: $('btnB'), clrAll: $('abClearAll'),
     fill: $('seekFill'), knob: $('seekKnob'), buf: $('seekBuf'), ab: $('seekAB'), mA: $('markA'), mB: $('markB'),
   };
   const setText = (e, s) => { if (e.textContent !== s) e.textContent = s; };
@@ -310,15 +353,20 @@
 
     el.loop.classList.toggle('on', st.loop);
     setText(el.loop, st.loop ? '🔁 ループON' : '🔁 ループOFF');
+    el.abOn.classList.toggle('on', st.abOn);
+    setText(el.abOn, st.abOn ? '🔂 A-B ON' : '🔂 A-B OFF');
+    el.ab.classList.toggle('off', !st.abOn);
     el.a.classList.toggle('on', st.a != null);
     el.b.classList.toggle('on', st.b != null);
     setText(el.a, st.a != null ? 'A ' + fmt(st.a, 1) : 'A');
     setText(el.b, st.b != null ? 'B ' + fmt(st.b, 1) : 'B');
-    el.clr.disabled = !hasAB();
-    if (hasAB() && d) {
+    el.clrAll.disabled = !hasAB();
+    syncABInputs(false);
+    if (hasAB() && d) {  // A-Bループ OFF の間も区間は薄く表示しておく
+      const s = st.a ?? 0, e = st.b != null ? Math.min(st.b, d) : d;
       el.ab.style.display = 'block';
-      el.ab.style.left = pct(rStart());
-      el.ab.style.width = (Math.max(0, rEnd() - rStart()) / d * 100) + '%';
+      el.ab.style.left = pct(s);
+      el.ab.style.width = (Math.max(0, e - s) / d * 100) + '%';
     } else el.ab.style.display = 'none';
     el.mA.style.display = st.a != null && d ? 'block' : 'none';
     el.mB.style.display = st.b != null && d ? 'block' : 'none';
@@ -347,32 +395,111 @@
     const d = dur();
     if (st.b != null && st.b > d) st.b = null;  // 保存されていたB点が範囲外なら破棄
     if (st.a != null && st.a >= (st.b ?? d) - MIN_AB) st.a = null;
-    if (savedAB && hasAB()) toast('前回の A-B 区間を復元しました（✕ で解除）');
+    if (!hasAB()) st.abOn = false;
+    if (savedAB && hasAB() && st.abOn) toast('前回の A-B ループを復元しました');
     if (loopOn()) prepareStandby();
   }, { once: true });
 
   el.play.addEventListener('click', togglePlay);
   $('bigplay').addEventListener('click', e => { e.stopPropagation(); play(); });
-  // 全画面で操作バーが隠れている時のタップは、再生/停止ではなく操作バーを出すだけにする
-  // （wrap の pointerdown で idle が外れる前に状態を覚えておく）
-  let tapWhileIdle = false;
-  stage.addEventListener('pointerdown', () => { tapWhileIdle = wrap.classList.contains('idle'); });
-  stage.addEventListener('click', () => {
-    if (tapWhileIdle) { tapWhileIdle = false; return showCtrl(); }
-    togglePlay();
+  // ===== 映像のタップ操作 =====
+  //   シングルタップ: 再生/一時停止（ダブルタップと区別するため DT_MS 待ってから実行）
+  //   ダブルタップ  : 左30% = 10秒戻る / 右30% = 10秒進む / 中央 = 全画面切り替え
+  //   左右は続けてタップすると 10秒ずつ追加でスキップ（連続スキップ）
+  //   全画面で操作バーが隠れている時のシングルタップは、操作バーを出すだけ
+  const DT_MS = 280, COMBO_MS = 700, SKIP_SEC = 10;
+  let tapTimer = 0, lastTap = null, tapWasIdle = false, combo = null, fxTimer = 0;
+  const zoneOf = x => {
+    const r = stage.getBoundingClientRect(), f = (x - r.left) / r.width;
+    return f < 0.3 ? 'L' : f > 0.7 ? 'R' : 'C';
+  };
+  function tapFx(z, n) {
+    const fx = $('tapfx');
+    fx.textContent = z === 'L' ? `⏪ ${n}秒` : `${n}秒 ⏩`;
+    fx.className = 'tapfx show ' + (z === 'L' ? 'left' : 'right');
+    clearTimeout(fxTimer);
+    fxTimer = setTimeout(() => fx.className = 'tapfx', 700);
+  }
+  function skip(z) {
+    seekTo(cur().currentTime + (z === 'L' ? -SKIP_SEC : SKIP_SEC));
+    const n = (combo && combo.z === z ? combo.n : 0) + SKIP_SEC;
+    combo = { z, n, t: performance.now() };
+    tapFx(z, n);
+  }
+  // wrap の pointerdown で idle が外れる前に状態を覚えておく（stage の方が先に呼ばれる）
+  stage.addEventListener('pointerdown', () => { tapWasIdle = wrap.classList.contains('idle'); });
+  stage.addEventListener('click', e => {
+    const now = performance.now(), z = zoneOf(e.clientX);
+    if (combo && z === combo.z && now - combo.t < COMBO_MS) {  // 連続スキップ中
+      clearTimeout(tapTimer); lastTap = null; skip(z); return;
+    }
+    if (lastTap && lastTap.z === z && now - lastTap.t < DT_MS) {  // ダブルタップ
+      clearTimeout(tapTimer); lastTap = null;
+      if (z === 'C') toggleFs(); else skip(z);
+      return;
+    }
+    combo = null;
+    const idle = tapWasIdle;
+    lastTap = { t: now, z };
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => { lastTap = null; if (!idle) togglePlay(); }, DT_MS);
   });
-  // ダブルクリックで全画面（マウスのみ。タッチだと再生/停止が2回走るので⛶ボタンを使う）
-  stage.addEventListener('dblclick', () => { if (matchMedia('(pointer:fine)').matches) toggleFs(); });
-  $('btnBack').addEventListener('click', () => seekTo(cur().currentTime - 5));
-  $('btnFwd').addEventListener('click', () => seekTo(cur().currentTime + 5));
+
+  // ===== A-B 編集パネル =====
+  const panel = $('abPanel'), abRows = {};
+  // 入力欄に現在の A/B 値を反映（入力中・未確定の欄は上書きしない）
+  function syncABInputs(force) {
+    for (const p of ['a', 'b']) {
+      const r = abRows[p];
+      if (!r || (!force && (r.dirty || r.row.contains(document.activeElement)))) continue;
+      const t = st[p];
+      const m = t == null ? '' : String(Math.floor(t / 60));
+      const s = t == null ? '' : (t % 60).toFixed(2);
+      if (r.m.value !== m) r.m.value = m;
+      if (r.s.value !== s) r.s.value = s;
+      r.dirty = false;
+    }
+  }
+  panel.querySelectorAll('.abrow[data-p]').forEach(row => {
+    const p = row.dataset.p;
+    const [m, s] = row.querySelectorAll('input');
+    const r = abRows[p] = { row, m, s, dirty: false };
+    const commit = () => {
+      if (!r.dirty) return;
+      r.dirty = false;
+      const ms = m.value.trim(), ss = s.value.trim().replace(',', '.');
+      if (!ms && !ss) { clearPoint(p); syncABInputs(true); return; }  // 両方空にしたら解除
+      const mv = ms ? Number(ms) : 0, sv = ss ? Number(ss) : 0;
+      if (!isFinite(mv) || !isFinite(sv) || mv < 0 || sv < 0) toast('数値を入力してください');
+      else setPoint(p, mv * 60 + sv, false);
+      syncABInputs(true);
+    };
+    [m, s].forEach(inp => {
+      inp.addEventListener('input', () => { r.dirty = true; });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); commit(); } });
+    });
+    // 分→秒の欄へ移る間は確定しない。行の外へフォーカスが出たら確定
+    row.addEventListener('focusout', e => { if (!row.contains(e.relatedTarget)) commit(); });
+    row.querySelector('[data-act=now]').addEventListener('click', () => { setPoint(p, cur().currentTime, true); syncABInputs(true); });
+    row.querySelector('[data-act=go]').addEventListener('click', () => { if (st[p] != null) seekTo(st[p]); else toast(`${p.toUpperCase()}点は未設定です`); });
+    row.querySelector('[data-act=clr]').addEventListener('click', () => { clearPoint(p); syncABInputs(true); });
+  });
+  $('btnAB').addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    $('btnAB').classList.toggle('on', !panel.hidden);
+    syncABInputs(true);
+    showCtrl();
+  });
+  el.clrAll.addEventListener('click', () => { clearAB(); syncABInputs(true); });
+
   $('btnPrevF').addEventListener('click', () => step(-1));
   $('btnNextF').addEventListener('click', () => step(1));
   el.mute.addEventListener('click', () => { st.muted = !st.muted; if (!st.muted && st.vol === 0) st.vol = 1; applyVolume(); });
   $('vol').addEventListener('input', e => setVolume(+e.target.value));
   el.loop.addEventListener('click', toggleLoop);
-  el.a.addEventListener('click', setA);
-  el.b.addEventListener('click', setB);
-  el.clr.addEventListener('click', clearAB);
+  el.abOn.addEventListener('click', toggleAB);
+  el.a.addEventListener('click', () => { setA(); syncABInputs(true); });
+  el.b.addEventListener('click', () => { setB(); syncABInputs(true); });
   $('rate').addEventListener('change', e => vids.forEach(v => v.playbackRate = +e.target.value));
   $('btnFs').addEventListener('click', toggleFs);
   ctrl.addEventListener('click', e => { if (e.target.closest('button')) e.target.closest('button').blur(); });
@@ -403,7 +530,7 @@
       ArrowLeft: () => seekTo(cur().currentTime - 5), ArrowRight: () => seekTo(cur().currentTime + 5),
       ArrowUp: () => setVolume(st.vol + 0.05), ArrowDown: () => setVolume(st.vol - 0.05),
       ',': () => step(-1), '.': () => step(1),
-      l: toggleLoop, a: setA, b: setB, c: clearAB,
+      l: toggleLoop, x: toggleAB, a: setA, b: setB, c: clearAB,
       m: () => el.mute.click(), f: toggleFs,
       Escape: () => { if (wrap.classList.contains('fs')) toggleFs(); },
     };

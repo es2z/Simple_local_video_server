@@ -1,7 +1,13 @@
 
 /* ===== シームレスループ対応プレーヤー ===== */
 .pwrap{position:relative;background:#000;border-radius:8px;overflow:hidden;user-select:none;-webkit-user-select:none}
-.stage{position:relative;background:#000;line-height:0;overflow:hidden}
+.stage{position:relative;background:#000;line-height:0;overflow:hidden;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* ダブルタップでスキップした時の表示 */
+.tapfx{position:absolute;z-index:3;top:50%;transform:translateY(-50%);padding:10px 16px;border-radius:24px;
+  background:rgba(0,0,0,.55);color:#fff;font-size:16px;line-height:1.2;opacity:0;transition:opacity .2s;pointer-events:none}
+.tapfx.left{left:8%}
+.tapfx.right{right:8%}
+.tapfx.show{opacity:1}
 /* 1枚目は通常配置でサイズを決め、2枚目はその上にぴったり重ねる。
    どちらも常に描画状態（opacity:1）にしておき、前後関係(z-index)だけで .active を手前に出す。
    ※ opacity:0 で隠すとブラウザが映像を描画せず、切り替えの瞬間に黒いフレームが出ることがあるため */
@@ -24,9 +30,11 @@
 .row button:disabled{opacity:.35;cursor:default}
 /* スマホ（タッチ操作）: ボタンを大きく。音量は本体ボタンで調整、キーボード説明は出さない */
 @media (pointer:coarse){
-  #vol,.help{display:none}
+  #vol,.help-key{display:none}
+  .help-touch{display:block}
   .row{gap:8px}
-  .row button,.row select{min-height:42px;min-width:42px;font-size:15px;padding:6px 10px}
+  .row button,.row select,.abrow button{min-height:42px;min-width:42px;font-size:15px;padding:6px 10px}
+  .abrow input{min-height:42px}
   .seek{height:32px}
   .seek-track{top:14px;height:5px}
   .seek-knob{top:9px;width:16px;height:16px;margin-left:-8px}
@@ -41,12 +49,28 @@
 .seek-track{position:absolute;left:0;right:0;top:9px;height:4px;background:#444;border-radius:2px;overflow:hidden}
 .seek-buf{position:absolute;top:0;bottom:0;left:0;background:#666}
 .seek-ab{position:absolute;top:0;bottom:0;background:rgba(255,196,0,.6);display:none}
+.seek-ab.off{background:rgba(255,196,0,.2)}  /* A-Bループ OFF 中は薄く */
 .seek-fill{position:absolute;top:0;bottom:0;left:0;background:#8ab4f8}
 .seek-knob{position:absolute;top:5px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#fff}
 .seek-mark{position:absolute;top:-2px;transform:translateX(-50%);font-size:10px;font-weight:bold;color:#111;
   background:#ffc400;border-radius:3px;padding:0 3px;line-height:12px;display:none;pointer-events:none}
 
+/* A-B 編集パネル */
+.abpanel{margin-top:6px;padding-top:6px;border-top:1px solid #333;display:flex;flex-direction:column;gap:6px}
+.abpanel[hidden]{display:none}
+.abrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ablabel{font-weight:bold;color:#111;background:#ffc400;border-radius:4px;padding:2px 7px}
+.abrow input{width:4.2em;padding:5px 6px;border-radius:6px;border:1px solid #444;background:#111;color:#ddd;
+  font-size:16px;text-align:right;font-variant-numeric:tabular-nums}
+.abrow input.abs{width:5.2em}
+.abrow input:focus{outline:2px solid #8ab4f8;border-color:transparent}
+.abrow button{background:#2a2a2a;color:#ddd;border:1px solid #3a3a3a;border-radius:6px;padding:5px 10px;font-size:14px;cursor:pointer;min-height:32px}
+.abrow button:disabled{opacity:.35;cursor:default}
+.abfoot{justify-content:space-between}
+.abnote{font-size:12px;color:#888}
+
 .help{margin-top:10px;font-size:12px;color:#777}
+.help-touch{display:none}
 
 /* 全画面: 映像を画面いっぱいにし、操作バーは下に重ねて自動で隠す */
 .pwrap.fs{position:fixed;inset:0;z-index:100;border-radius:0}

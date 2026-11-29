@@ -423,6 +423,7 @@ def player_html(f: Path) -> bytes:
       <video playsinline preload="auto" muted></video>
       <div class="bigplay" id="bigplay" hidden>▶</div>
       <div class="toast" id="toast"></div>
+      <div class="tapfx" id="tapfx"></div>
     </div>
     <div class="ctrl" id="ctrl">
       <div class="seek" id="seek">
@@ -432,28 +433,52 @@ def player_html(f: Path) -> bytes:
       </div>
       <div class="row">
         <button id="btnPlay" title="再生/一時停止 (Space / K)">▶</button>
-        <button id="btnBack" title="5秒戻る (←)">-5s</button>
-        <button id="btnFwd" title="5秒進む (→)">+5s</button>
         <button id="btnPrevF" title="1コマ戻る (,)">◀|</button>
         <button id="btnNextF" title="1コマ進む (.)">|▶</button>
         <span class="time" id="time">0:00 / 0:00</span>
         <button id="btnMute" title="ミュート (M)">🔊</button>
         <input id="vol" type="range" min="0" max="1" step="0.05" value="1" title="音量 (↑/↓)">
         <span class="spacer"></span>
-        <button id="btnLoop" class="toggle" title="1動画ループ (L)">🔁 ループ</button>
+        <button id="btnLoop" class="toggle" title="1動画ループ ON/OFF (L)">🔁 ループOFF</button>
+        <button id="btnABLoop" class="toggle" title="A-Bループ ON/OFF (X)">🔂 A-B OFF</button>
         <button id="btnA" title="A点を現在位置に設定 (A)">A</button>
         <button id="btnB" title="B点を現在位置に設定 (B)">B</button>
-        <button id="btnClr" title="A-B を解除 (C)">✕</button>
+        <button id="btnAB" title="A-B点を編集（数値入力・片方だけ解除）">✎</button>
         <select id="rate" title="再生速度">
           <option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="0.75">0.75x</option>
           <option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option>
         </select>
         <button id="btnFs" title="全画面 (F)">⛶</button>
       </div>
+      <div class="abpanel" id="abPanel" hidden>
+        <div class="abrow" data-p="a">
+          <span class="ablabel">A</span>
+          <input class="abm" type="text" inputmode="numeric" placeholder="分" autocomplete="off" aria-label="A点 分">
+          <span>:</span>
+          <input class="abs" type="text" inputmode="decimal" placeholder="秒" autocomplete="off" aria-label="A点 秒">
+          <button data-act="now" title="A点を現在位置で上書き">現在位置</button>
+          <button data-act="go" title="A点へ移動">移動</button>
+          <button data-act="clr" title="A点だけ解除">✕</button>
+        </div>
+        <div class="abrow" data-p="b">
+          <span class="ablabel">B</span>
+          <input class="abm" type="text" inputmode="numeric" placeholder="分" autocomplete="off" aria-label="B点 分">
+          <span>:</span>
+          <input class="abs" type="text" inputmode="decimal" placeholder="秒" autocomplete="off" aria-label="B点 秒">
+          <button data-act="now" title="B点を現在位置で上書き">現在位置</button>
+          <button data-act="go" title="B点へ移動">移動</button>
+          <button data-act="clr" title="B点だけ解除">✕</button>
+        </div>
+        <div class="abrow abfoot">
+          <span class="abnote">A のみ → A〜末尾 ／ B のみ → 先頭〜B をループ</span>
+          <button id="abClearAll">A-B 全解除</button>
+        </div>
+      </div>
     </div>
   </div>
   <div class="nav">{prev_link}{back_link}{next_link}</div>
-  <div class="help">Space/K: 再生・停止 ／ ←→: 5秒 ／ , .: コマ送り ／ L: ループ ／ A・B: A-B点設定 ／ C: A-B解除 ／ M: ミュート ／ F: 全画面</div>
+  <div class="help help-touch">映像をダブルタップ: 左=10秒戻る ／ 中央=全画面 ／ 右=10秒進む（左右は続けてタップでさらにスキップ）</div>
+  <div class="help help-key">Space/K: 再生・停止 ／ ←→: 5秒 ／ , .: コマ送り ／ L: ループ ／ X: A-Bループ ／ A・B: A-B点設定 ／ C: A-B点全解除 ／ M: ミュート ／ F: 全画面 ／ 映像ダブルクリック: 左=10秒戻る・中央=全画面・右=10秒進む</div>
 </div>
 <script>{static_text("player.js")}</script>"""
     return page(f.name, body, extra_css=static_text("player.css"))
