@@ -1,7 +1,16 @@
 
 /* ===== シームレスループ対応プレーヤー ===== */
 .pwrap{position:relative;background:#000;border-radius:8px;overflow:hidden;user-select:none;-webkit-user-select:none}
-.stage{position:relative;background:#000;line-height:0;overflow:hidden;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* touch-action:pan-y … 縦はページスクロール、横スワイプはシーク操作に使う（ダブルタップズームも無効） */
+.stage{position:relative;background:#000;line-height:0;overflow:hidden;touch-action:pan-y;-webkit-tap-highlight-color:transparent;
+  user-select:none;-webkit-user-select:none}
+/* スワイプシーク中の表示 */
+.swipefx{position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px 18px;border-radius:12px;
+  background:rgba(0,0,0,.6);color:#fff;text-align:center;line-height:1.4;font-variant-numeric:tabular-nums;
+  opacity:0;transition:opacity .15s;pointer-events:none;white-space:nowrap}
+.swipefx.show{opacity:1}
+.swipefx .d{font-size:24px;font-weight:bold}
+.swipefx .t{font-size:14px;color:#ccc}
 /* ダブルタップでスキップした時の表示 */
 .tapfx{position:absolute;z-index:3;top:50%;transform:translateY(-50%);padding:10px 16px;border-radius:24px;
   background:rgba(0,0,0,.55);color:#fff;font-size:16px;line-height:1.2;opacity:0;transition:opacity .2s;pointer-events:none}

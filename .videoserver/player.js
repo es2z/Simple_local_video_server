@@ -429,6 +429,7 @@
   // wrap の pointerdown で idle が外れる前に状態を覚えておく（stage の方が先に呼ばれる）
   stage.addEventListener('pointerdown', () => { tapWasIdle = wrap.classList.contains('idle'); });
   stage.addEventListener('click', e => {
+    if (suppressClick) { suppressClick = false; return; }  // スワイプ直後のクリックは無視
     const now = performance.now(), z = zoneOf(e.clientX);
     if (combo && z === combo.z && now - combo.t < COMBO_MS) {  // 連続スキップ中
       clearTimeout(tapTimer); lastTap = null; skip(z); return;
@@ -444,6 +445,81 @@
     clearTimeout(tapTimer);
     tapTimer = setTimeout(() => { lastTap = null; if (!idle) togglePlay(); }, DT_MS);
   });
+
+  // ===== 横スワイプでシーク（早送り・巻き戻し）=====
+  //   移動量は 映像エリアの端から端 = SWIPE_FULL_SEC 秒（動画の長さに関係なく一定）
+  //   スワイプ中は一時停止して移動先の映像を表示し、指を離したら確定（再生中だったら再開）
+  //   縦の動きはページスクロールに任せる（CSS の touch-action:pan-y）
+  const SWIPE_FULL_SEC = 120;
+  const SWIPE_SLOP = 12;  // これ以上横に動いたらスワイプとみなす(px)
+  let sw = null, suppressClick = false;
+  function swipeFx(delta, t, d) {
+    const fx = $('swipefx');
+    const sign = delta >= 0 ? '⏩ +' : '⏪ -';
+    fx.querySelector('.d').textContent = sign + fmt(Math.abs(delta));
+    fx.querySelector('.t').textContent = `${fmt(t)} / ${fmt(d)}`;
+    fx.classList.add('show');
+  }
+  // プレビュー用シーク: 前のシークが終わってから次を出す（連続で出すと詰まって表示が更新されなくなるため）
+  function previewSeek(s, t) {
+    const v = cur();
+    if (s.seeking) { s.pending = t; return; }
+    s.seeking = true;
+    v.addEventListener('seeked', () => {
+      s.seeking = false;
+      if (s.active && s.pending != null) { const p = s.pending; s.pending = null; previewSeek(s, p); }
+    }, { once: true });
+    if (v.fastSeek) v.fastSeek(t); else v.currentTime = t;  // fastSeek(近いキーフレーム)が使えるブラウザでは高速に
+  }
+  function startSwipe() {
+    clearTimeout(tapTimer); lastTap = null; combo = null;  // タップ操作は取り消し
+    suppressClick = true;
+    cancelSwitch();
+    const v = cur();
+    Object.assign(sw, {
+      active: true, wasPlaying: !v.paused, t0: v.currentTime, target: v.currentTime,
+      w: stage.getBoundingClientRect().width || 1, seeking: false, pending: null,
+    });
+    v.pause();
+    try { stage.setPointerCapture(sw.id); } catch { }
+  }
+  function moveSwipe(dx) {
+    const d = dur();
+    let t = sw.t0 + dx / sw.w * SWIPE_FULL_SEC;
+    t = Math.max(0, d ? Math.min(t, d - 0.05) : t);
+    if (Math.abs(t - sw.target) < 0.01) return;
+    sw.target = t;
+    previewSeek(sw, t);
+    swipeFx(t - sw.t0, t, d);
+  }
+  function endSwipe() {
+    const s = sw;
+    sw = null;
+    if (!s || !s.active) return;
+    s.active = false;
+    const v = cur();
+    v.currentTime = s.target;  // 正確な位置に確定
+    $('swipefx').classList.remove('show');
+    if (s.wasPlaying) v.play().catch(() => { });
+    showCtrl();
+  }
+  stage.addEventListener('pointerdown', e => {
+    suppressClick = false;
+    if (sw && sw.active) return;
+    sw = (e.isPrimary && !e.target.closest('#bigplay')) ? { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false } : null;
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x0, dy = e.clientY - sw.y0;
+    if (!sw.active) {
+      if (Math.abs(dy) > SWIPE_SLOP && Math.abs(dy) > Math.abs(dx)) { sw = null; return; }  // 縦スクロール
+      if (Math.abs(dx) < SWIPE_SLOP) return;
+      startSwipe();
+    }
+    moveSwipe(dx);
+  });
+  stage.addEventListener('pointerup', e => { if (sw && e.pointerId === sw.id) endSwipe(); });
+  stage.addEventListener('pointercancel', e => { if (sw && e.pointerId === sw.id) endSwipe(); });
 
   // ===== A-B 編集パネル =====
   const panel = $('abPanel'), abRows = {};

@@ -1,1 +1,0 @@
-python "C:\Users\es2\Videos\iwara\video_server.py"

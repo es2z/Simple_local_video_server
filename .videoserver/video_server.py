@@ -424,6 +424,7 @@ def player_html(f: Path) -> bytes:
       <div class="bigplay" id="bigplay" hidden>▶</div>
       <div class="toast" id="toast"></div>
       <div class="tapfx" id="tapfx"></div>
+      <div class="swipefx" id="swipefx"><div class="d"></div><div class="t"></div></div>
     </div>
     <div class="ctrl" id="ctrl">
       <div class="seek" id="seek">
@@ -477,8 +478,8 @@ def player_html(f: Path) -> bytes:
     </div>
   </div>
   <div class="nav">{prev_link}{back_link}{next_link}</div>
-  <div class="help help-touch">映像をダブルタップ: 左=10秒戻る ／ 中央=全画面 ／ 右=10秒進む（左右は続けてタップでさらにスキップ）</div>
-  <div class="help help-key">Space/K: 再生・停止 ／ ←→: 5秒 ／ , .: コマ送り ／ L: ループ ／ X: A-Bループ ／ A・B: A-B点設定 ／ C: A-B点全解除 ／ M: ミュート ／ F: 全画面 ／ 映像ダブルクリック: 左=10秒戻る・中央=全画面・右=10秒進む</div>
+  <div class="help help-touch">映像をダブルタップ: 左=10秒戻る ／ 中央=全画面 ／ 右=10秒進む（左右は続けてタップでさらにスキップ） ／ 横スワイプ: 早送り・巻き戻し（端から端で2分）</div>
+  <div class="help help-key">Space/K: 再生・停止 ／ ←→: 5秒 ／ , .: コマ送り ／ L: ループ ／ X: A-Bループ ／ A・B: A-B点設定 ／ C: A-B点全解除 ／ M: ミュート ／ F: 全画面 ／ 映像ダブルクリック: 左=10秒戻る・中央=全画面・右=10秒進む ／ 映像を横ドラッグ: 早送り・巻き戻し（端から端で2分）</div>
 </div>
 <script>{static_text("player.js")}</script>"""
     return page(f.name, body, extra_css=static_text("player.css"))
